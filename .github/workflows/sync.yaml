@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: write
-  # upstream commits often touch .github/workflows; without this the push is rejected
-  workflows: write
 
 jobs:
   sync_latest_from_upstream:
@@ -39,9 +37,20 @@ jobs:
 
           git merge --no-edit FETCH_HEAD
 
-          if git diff --quiet HEAD@{1} HEAD; then
-            echo "No changes after merge."
+          # GITHUB_TOKEN cannot push commits that touch .github/workflows.
+          # Fallback: a fine-grained PAT stored as SYNC_TOKEN (contents + workflows: write).
+          if git push origin HEAD:main; then
+            echo "Pushed merge commit to main."
+            exit 0
           fi
 
-          git push origin HEAD:main
-          echo "Merged upstream commits into main."
+          if [ -z "${SYNC_TOKEN:-}" ]; then
+            echo "::error::Push rejected — upstream changed workflow files and no SYNC_TOKEN secret is configured. Add a fine-grained PAT with Contents:write + Workflows:write as SYNC_TOKEN."
+            exit 1
+          fi
+
+          echo "Retrying push with SYNC_TOKEN"
+          git push "https://x-access-token:${SYNC_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
+          echo "Pushed merge commit to main via SYNC_TOKEN."
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
